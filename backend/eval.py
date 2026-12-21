@@ -138,26 +138,29 @@ def run_tool_mode(cases: list[dict]) -> int:
     assert_total = 0
     assert_ok_count = 0
     failures: list[str] = []
+    total_units = sum(len(iter_turns(c)) for c in cases)
 
     for case in cases:
         case_id = case.get("id")
-        tool_name = case.get("tool", "")
-        args = case.get("args", {}) or {}
-        expect = case.get("expect", {}) or {}
-        assert_total += len(expect)
+        for idx, turn in enumerate(iter_turns(case), 1):
+            label = f"#{case_id}" if len(iter_turns(case)) == 1 else f"#{case_id}-{idx}"
+            tool_name = turn.get("tool", "")
+            args = turn.get("args", {}) or {}
+            expect = turn.get("expect", {}) or {}
+            assert_total += len(expect)
 
-        result = tools.dispatch_tool(tool_name, args)
-        if not result.get("ok"):
-            failures.append(f"[#{case_id}] {case.get('query', '')} → 工具 {tool_name} 调用失败: {result.get('error')}")
-            continue
-        tool_ok_count += 1
+            result = tools.dispatch_tool(tool_name, args)
+            if not result.get("ok"):
+                failures.append(f"[{label}] {turn.get('query', '')} → 工具 {tool_name} 调用失败: {result.get('error')}")
+                continue
+            tool_ok_count += 1
 
-        problems = check_expect(result.get("data"), expect)
-        assert_ok_count += len(expect) - len(problems)
-        if problems:
-            failures.append(f"[#{case_id}] {case.get('query', '')} → " + "；".join(problems))
+            problems = check_expect(result.get("data"), expect)
+            assert_ok_count += len(expect) - len(problems)
+            if problems:
+                failures.append(f"[{label}] {turn.get('query', '')} → " + "；".join(problems))
 
-    total = len(cases)
+    total = total_units
     passed_cases = total - len(failures)
     print("=" * 66)
     print("eval --tools（离线：直接调用工具层，不调用大模型）")
@@ -173,6 +176,43 @@ def run_tool_mode(cases: list[dict]) -> int:
     else:
         print("\n失败用例清单: 无")
     return 0 if not failures else 1
+
+
+def _missing_items(need: list, answer: str) -> list[str]:
+    """检查答案是否命中所有断言。
+
+    `need` 的元素可以是字符串（必须出现），也可以是列表（任一出现即算命中），
+    用于接受同义表达，例如 ["第2期", "第二期"]、"不在/未进入"。
+    比较前会去掉空白并统一全角字符，避免 "第 2 期"、全角数字导致的误判。
+    """
+    def norm(s: str) -> str:
+        s = str(s)
+        out = []
+        for ch in s:
+            if '\uff01' <= ch <= '\uff5e':      # 全角 ASCII → 半角
+                ch = chr(ord(ch) - 0xFEE0)
+            elif ch == '\u3000':
+                ch = ' '
+            out.append(ch)
+        return "".join(out).replace(" ", "").replace("\n", "").replace("\t", "")
+
+    ans = norm(answer)
+    missing: list[str] = []
+    for item in need:
+        alts = item if isinstance(item, (list, tuple)) else [item]
+        if not any(norm(a) in ans for a in alts):
+            missing.append(" / ".join(str(a) for a in alts))
+    return missing
+
+
+def iter_turns(case: dict) -> list[dict]:
+    """把单轮用例与多轮用例统一成"轮"的列表。
+
+    - 单轮：直接返回 [case]（字段 query/tool/args/expect/answer_must_contain）
+    - 多轮：返回 case["turns"]，每轮结构同单轮；同一 case 的所有轮共用一个会话
+    """
+    turns = case.get("turns")
+    return turns if turns else [case]
 
 
 def parse_sse(raw: str) -> tuple[str, dict]:
@@ -207,44 +247,49 @@ async def _run_agent_once(cases: list[dict]) -> dict:
 
     for case in cases:
         case_id = case.get("id")
-        query = case.get("query", "")
-        need = [str(x) for x in (case.get("answer_must_contain") or [])]
+        turns = iter_turns(case)
+        # 同一 case 的所有轮共用一个 session，才能验证多轮上下文是否生效
         session_id = f"eval-{case_id}-{uuid.uuid4().hex[:8]}"
-
-        answer_parts: list[str] = []
-        errors: list[str] = []
         try:
-            async for raw in agent.run_agent(session_id, query):
-                event, data = parse_sse(raw)
-                if event == "tool_call":
-                    total_tool_calls += 1
-                elif event == "tool_result":
-                    if (data.get("result") or {}).get("ok"):
-                        ok_tool_calls += 1
-                elif event == "answer":
-                    answer_parts.append(str(data.get("delta", "")))
-                elif event == "error":
-                    errors.append(str(data.get("message", "")))
+            for idx, turn in enumerate(turns, 1):
+                label = f"#{case_id}" if len(turns) == 1 else f"#{case_id}-{idx}"
+                query = turn.get("query", "")
+                need = turn.get("answer_must_contain") or []
+
+                answer_parts: list[str] = []
+                errors: list[str] = []
+                async for raw in agent.run_agent(session_id, query):
+                    event, data = parse_sse(raw)
+                    if event == "tool_call":
+                        total_tool_calls += 1
+                    elif event == "tool_result":
+                        if (data.get("result") or {}).get("ok"):
+                            ok_tool_calls += 1
+                    elif event == "answer":
+                        answer_parts.append(str(data.get("delta", "")))
+                    elif event == "error":
+                        errors.append(str(data.get("message", "")))
+
+                answer = "".join(answer_parts)
+                missing = _missing_items(need, answer)
+                if need:
+                    answer_checked += 1
+                    if not missing:
+                        answer_hit += 1
+                if errors or missing:
+                    detail = []
+                    if errors:
+                        detail.append("错误: " + " | ".join(errors))
+                    if missing:
+                        detail.append("答案缺少: " + ", ".join(missing))
+                    failures.append(f"[{label}] {query} → " + "；".join(detail))
         finally:
             agent.clear_session(session_id)
-
-        answer = "".join(answer_parts)
-        missing = [item for item in need if item not in answer]
-        if need:
-            answer_checked += 1
-            if not missing:
-                answer_hit += 1
-        if errors or missing:
-            detail = []
-            if errors:
-                detail.append("错误: " + " | ".join(errors))
-            if missing:
-                detail.append("答案缺少: " + ", ".join(missing))
-            failures.append(f"[#{case_id}] {query} → " + "；".join(detail))
 
     total = len(cases)
     return {
         "total": total,
+        "units": sum(len(iter_turns(c)) for c in cases),
         "tool_calls": total_tool_calls,
         "ok_tool_calls": ok_tool_calls,
         "answer_checked": answer_checked,
@@ -259,10 +304,10 @@ def _print_agent_stats(st: dict) -> None:
     print("=" * 66)
     print("eval --agent（端到端：真实调用 LLM + 工具）")
     print("=" * 66)
-    print(f"用例数: {total}")
+    print(f"用例数: {total}（轮数 {st.get('units', total)}）")
     print(f"工具调用成功率: {st['ok_tool_calls']}/{st['tool_calls']} "
           f"({_pct(st['ok_tool_calls'], st['tool_calls'])})")
-    print(f"平均工具轮次: {(st['tool_calls'] / total):.2f}" if total else "平均工具轮次: -")
+    print(f"平均工具轮次: {(st['tool_calls'] / st['units']):.2f}" if st.get("units") else "平均工具轮次: -")
     print(f"答案数值命中率: {st['answer_hit']}/{st['answer_checked']} "
           f"({_pct(st['answer_hit'], st['answer_checked'])})"
           f"  （分母已排除 answer_must_contain 为空的用例）")
@@ -289,7 +334,7 @@ async def run_agent_mode(cases: list[dict], repeat: int = 1) -> int:
         n = len(rounds)
         hit_rate = sum(_ratio(r["answer_hit"], r["answer_checked"]) for r in rounds) / n
         tool_rate = sum(_ratio(r["ok_tool_calls"], r["tool_calls"]) for r in rounds) / n
-        avg_rounds = sum(r["tool_calls"] / r["total"] if r["total"] else 0 for r in rounds) / n
+        avg_rounds = sum(r["tool_calls"] / r["units"] if r.get("units") else 0 for r in rounds) / n
         # 同一条用例只要有一轮通过就算通过（pass@N）
         failed_sets = [{f.split("]")[0] for f in r["failures"]} for r in rounds]
         never_passed = set.intersection(*failed_sets) if failed_sets else set()
