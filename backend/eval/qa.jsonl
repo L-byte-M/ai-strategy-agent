@@ -1,0 +1,40 @@
+{"id":1,"query":"第一期李四的总收益是多少？","tool":"get_player_return","args":{"period":1,"player":"李四","return_type":"total"},"expect":{"value_display":"7.89%","is_valid":true},"answer_must_contain":["7.89"]}
+{"id":2,"query":"第八期刘五的总收益是多少？","tool":"get_player_return","args":{"period":8,"player":"刘五","return_type":"total"},"expect":{"value_display":"8.77%","rank":1},"answer_must_contain":["8.77"]}
+{"id":3,"query":"第一期马一的 IM-日内多收益是多少，这个策略有效吗？","tool":"get_player_return","args":{"period":1,"player":"马一","return_type":"im_long"},"expect":{"value_display":"1.97%","is_valid":false},"answer_must_contain":["1.97"]}
+{"id":4,"query":"第二期林四的总收益是多少，这个策略有效吗？","tool":"get_player_return","args":{"period":2,"player":"林四","return_type":"total"},"expect":{"value_display":"9.76%","is_valid":false},"answer_must_contain":["9.76"]}
+{"id":5,"query":"第五期张三总收益多少，排第几？","tool":"get_player_return","args":{"period":5,"player":"张三","return_type":"total"},"expect":{"value_display":"4.82%","rank":2},"answer_must_contain":["4.82"]}
+{"id":6,"query":"张三总共参加了多少期比赛？","tool":"get_player_history","args":{"player":"张三","return_type":"total"},"expect":{"count":19,"items.0.period":2},"answer_must_contain":["19"]}
+{"id":7,"query":"李四所有期的 IM-日内空收益分别是多少？","tool":"get_player_history","args":{"player":"李四","return_type":"im_short"},"expect":{"count":15,"items.0.value_display":"10.50%"},"answer_must_contain":["15","10.50"]}
+{"id":8,"query":"马三参加过的每一期总收益是多少？","tool":"get_player_history","args":{"player":"马三","return_type":"total"},"expect":{"count":20,"items.0.period":1},"answer_must_contain":["20"]}
+{"id":9,"query":"第一期总收益排行榜前十名是谁？","tool":"get_period_ranking","args":{"period":1,"return_type":"total","top_n":10},"expect":{"count":10,"items.0.name":"黄三","items.0.value_display":"16.65%"},"answer_must_contain":["10","黄三","16.65"]}
+{"id":10,"query":"第二十一期总收益前三名是谁？","tool":"get_period_ranking","args":{"period":21,"return_type":"total","top_n":3},"expect":{"count":3,"items.0.name":"马一","items.0.value_display":"10.04%"},"answer_must_contain":["3","马一","10.04"]}
+{"id":11,"query":"第五期 IM-日内多收益排行榜前五名？","tool":"get_period_ranking","args":{"period":5,"return_type":"im_long","top_n":5},"expect":{"count":5,"items.0.name":"李二","items.0.value_display":"0.86%"},"answer_must_contain":["5","李二","0.86"]}
+{"id":12,"query":"第一期总收益最高的选手是谁？","tool":"get_period_top","args":{"period":1,"return_type":"total"},"expect":{"name":"黄三","value_display":"16.65%"},"answer_must_contain":["黄三","16.65"]}
+{"id":13,"query":"第十八期 IM-日内空收益最高的是谁？","tool":"get_period_top","args":{"period":18,"return_type":"im_short"},"expect":{"name":"罗五","value_display":"21.44%"},"answer_must_contain":["罗五","21.44"]}
+{"id":14,"query":"第一期总收益最低的选手是谁？","tool":"get_period_bottom","args":{"period":1,"return_type":"total"},"expect":{"name":"罗一","value_display":"-19.35%"},"answer_must_contain":["罗一","-19.35"]}
+{"id":15,"query":"第九期 IM-日内多亏得最多的选手是谁？","tool":"get_period_bottom","args":{"period":9,"return_type":"im_long"},"expect":{"name":"何二","value_display":"-20.06%"},"answer_must_contain":["何二","-20.06"]}
+{"id":16,"query":"张三哪一期的总收益最高？","tool":"get_player_best","args":{"player":"张三","return_type":"total"},"expect":{"period":20,"value_display":"9.29%"},"answer_must_contain":["9.29"]}
+{"id":17,"query":"李四的 IM-日内多最高收益出现在哪一期？","tool":"get_player_best","args":{"player":"李四","return_type":"im_long"},"expect":{"period":6,"value_display":"7.12%"},"answer_must_contain":["7.12"]}
+{"id":18,"query":"张三哪一期总收益最差？","tool":"get_player_worst","args":{"player":"张三","return_type":"total"},"expect":{"period":11,"value_display":"-12.66%"},"answer_must_contain":["-12.66"]}
+{"id":19,"query":"马三总收益最差的是哪一期？","tool":"get_player_worst","args":{"player":"马三","return_type":"total"},"expect":{"period":13,"value_display":"-14.33%"},"answer_must_contain":["-14.33"]}
+{"id":20,"query":"全部期累计总收益排行榜前三名是谁？","tool":"get_global_ranking","args":{"return_type":"total","top_n":3},"expect":{"count":3,"items.0.name":"马一","items.0.total_value_display":"53.88%"},"answer_must_contain":["3","马一","53.88"]}
+{"id":21,"query":"累计 IM-日内空收益最高的是谁？","tool":"get_global_ranking","args":{"return_type":"im_short","top_n":1},"expect":{"items.0.name":"张一","items.0.total_value_display":"49.70%"},"answer_must_contain":["张一","49.70"]}
+{"id":22,"query":"第一期李四和王二谁的总收益更高？","tool":"compare_players","args":{"period":1,"player_a":"李四","player_b":"王二","return_type":"total"},"expect":{"winner":"李四","player_a.value_display":"7.89%","player_b.value_display":"5.76%"},"answer_must_contain":["李四","7.89","5.76"]}
+{"id":23,"query":"第二期林四和刘三的总收益谁更高？","tool":"compare_players","args":{"period":2,"player_a":"林四","player_b":"刘三","return_type":"total"},"expect":{"winner":"incomparable","player_a.is_valid":false,"player_b.is_valid":false},"answer_must_contain":[]}
+{"id":24,"query":"第二期有哪些无效策略？","tool":"get_invalid_strategies","args":{"period":2,"return_type":"all"},"expect":{"count":42},"answer_must_contain":["42"]}
+{"id":25,"query":"第一期无效的多单策略有多少条？","tool":"get_invalid_strategies","args":{"period":1,"return_type":"im_long"},"expect":{"count":10},"answer_must_contain":["10"]}
+{"id":26,"query":"第二十一期有无效策略吗？","tool":"get_invalid_strategies","args":{"period":21,"return_type":"all"},"expect":{"count":0},"answer_must_contain":[]}
+{"id":27,"query":"李四有过哪些无效策略记录？","tool":"get_player_invalid","args":{"player":"李四"},"expect":{"count":3},"answer_must_contain":["3"]}
+{"id":28,"query":"马三有没有无效策略？","tool":"get_player_invalid","args":{"player":"马三"},"expect":{"count":4},"answer_must_contain":["4"]}
+{"id":29,"query":"各期无效策略数量统计一下","tool":"get_invalid_stats","args":{"return_type":"all"},"expect":{"count":21,"items.0.period":2,"items.0.invalid_count":42,"items.0.total_count":243},"answer_must_contain":["21"]}
+{"id":30,"query":"无效策略数量最多的是哪一期，无效比例多少？","tool":"get_invalid_stats","args":{"return_type":"all"},"expect":{"items.0.period":2,"items.0.invalid_rate_display":"17.28%"},"answer_must_contain":["17.28"]}
+{"id":31,"query":"现在一共有多少期比赛数据？","tool":"get_period_list","args":{},"expect":{"count":21},"answer_must_contain":["21"]}
+{"id":32,"query":"第一期有多少人参赛，其中总收益有效的是多少人？","tool":"get_period_list","args":{},"expect":{"items.0.player_count":72,"items.0.valid_count":61},"answer_must_contain":["72","61"]}
+{"id":33,"query":"第一期第2名到第4名分别是谁？","tool":"get_period_rank_range","args":{"period":1,"start_rank":2,"end_rank":4,"return_type":"total"},"expect":{"total_count":61,"count":3,"items.0.name":"杨四","items.0.value_display":"14.07%"},"answer_must_contain":["61","3","杨四","14.07"]}
+{"id":34,"query":"第一期倒数前三名是谁？","tool":"get_period_rank_range","args":{"period":1,"last_n":3,"return_type":"total"},"expect":{"count":3,"items.0.name":"罗一","items.0.value_display":"-19.35%"},"answer_must_contain":["3","罗一","-19.35"]}
+{"id":35,"query":"第二十一期前五名是谁？","tool":"get_period_rank_range","args":{"period":21,"start_rank":1,"end_rank":5,"return_type":"total"},"expect":{"count":5,"items.0.name":"马一","items.0.value_display":"10.04%"},"answer_must_contain":["5","马一","10.04"]}
+{"id":36,"query":"张三最好排名是多少，拿过几次冠军？","tool":"get_player_rank_summary","args":{"player":"张三"},"expect":{"best_rank":2,"champion_count":0,"total_periods":19},"answer_must_contain":["2","19"]}
+{"id":37,"query":"马三一共参加多少期，最差排名是多少？","tool":"get_player_rank_summary","args":{"player":"马三"},"expect":{"total_periods":20,"worst_rank":71},"answer_must_contain":["20","71"]}
+{"id":38,"query":"李四的有效期数和最好排名？","tool":"get_player_rank_summary","args":{"player":"李四"},"expect":{"valid_periods":14,"best_rank":2,"champion_count":0},"answer_must_contain":["14","2"]}
+{"id":39,"query":"第八期总收益正好 8.77% 的选手是谁？","tool":"get_player_by_value","args":{"period":8,"value":0.0877,"return_type":"total","tolerance":0},"expect":{"count":1,"items.0.name":"刘五"},"answer_must_contain":["1","刘五"]}
+{"id":40,"query":"第一期总收益在 0% 左右（±0.5 个百分点）的选手有哪些？","tool":"get_player_by_value","args":{"period":1,"value":0,"return_type":"total","tolerance":0.005},"expect":{"count":3},"answer_must_contain":["3"]}

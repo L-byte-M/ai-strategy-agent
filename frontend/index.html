@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI策略比赛查询助手</title>
+    <script src="/static/vendor/vue.global.prod.js"></script>
+    <script src="/static/vendor/marked.min.js"></script>
+    <style>
+        :root {
+            --bg: #0b1220; --card: #1f2937; --border: #334155;
+            --text: #e5e7eb; --muted: #94a3b8; --primary: #3b82f6; --primary-2: #2563eb;
+            --ok: #22c55e; --bad: #ef4444; --warn: #f59e0b;
+        }
+        * { box-sizing: border-box; }
+        html, body {
+            margin: 0;
+            height: 100%;
+            color-scheme: dark;
+            background: #0b1220;
+        }
+        body {
+            font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+            background: linear-gradient(180deg, #0b1220 0%, #111827 100%);
+            background-attachment: fixed;
+            color: var(--text);
+            height: 100vh;
+            overflow: hidden; /* 外层不滚，只让对话区滚，避免双边白轴 */
+        }
+        #app {
+            height: 100vh; display: flex; flex-direction: column; max-width: 960px;
+            margin: 0 auto; border-left: 1px solid var(--border); border-right: 1px solid var(--border);
+            background: rgba(17, 24, 39, 0.96);
+            overflow: hidden;
+        }
+        .header {
+            padding: 14px 18px; border-bottom: 1px solid var(--border);
+            background: rgba(15, 23, 42, 0.95); display: flex; justify-content: space-between;
+            gap: 12px; align-items: flex-start;
+        }
+        .title { font-size: 18px; font-weight: 700; }
+        .subtitle { color: var(--muted); font-size: 12px; margin-top: 4px; }
+        .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+        button {
+            border: 1px solid var(--border); background: var(--card); color: var(--text);
+            border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 13px;
+        }
+        button:hover { border-color: var(--primary); }
+        button.primary { background: var(--primary); border-color: var(--primary); }
+        button.primary:hover { background: var(--primary-2); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .status-bar {
+            display: flex; gap: 10px; flex-wrap: wrap; padding: 10px 18px;
+            border-bottom: 1px solid var(--border); background: #0b1220; font-size: 12px; color: var(--muted);
+        }
+        .pill {
+            display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+            border-radius: 999px; background: #1e293b; border: 1px solid var(--border);
+        }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+        .dot.ok { background: var(--ok); }
+        .dot.bad { background: var(--bad); }
+        .feature-panel {
+            padding: 10px 18px 0;
+        }
+        .feature-title {
+            color: var(--muted);
+            font-size: 12px;
+            margin-bottom: 8px;
+        }
+        .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+        .chip {
+            background: #0f172a;
+            border: 1px solid var(--border);
+            color: #cbd5e1;
+            border-radius: 999px;
+            padding: 7px 12px;
+            font-size: 12px;
+            cursor: pointer;
+            line-height: 1.3;
+            transition: border-color .15s, color .15s, background .15s;
+        }
+        .chip:hover {
+            border-color: var(--primary);
+            color: #fff;
+            background: #172554;
+        }
+        .chip:disabled { opacity: 0.5; cursor: not-allowed; }
+        .chat { flex: 1; overflow-y: auto; padding: 16px 18px 8px; }
+        .msg { display: flex; margin-bottom: 14px; }
+        .msg.user { justify-content: flex-end; }
+        .bubble {
+            max-width: min(780px, 92%); padding: 12px 14px; border-radius: 14px;
+            line-height: 1.6; font-size: 14px; border: 1px solid var(--border); word-break: break-word;
+        }
+        .msg.user .bubble { background: linear-gradient(135deg, #1d4ed8, #2563eb); border-color: #1d4ed8; }
+        .msg.ai .bubble { background: #1f2937; }
+        .bubble :is(p, ul, ol) { margin: 0.4em 0; }
+        .tools { margin-top: 10px; border-top: 1px dashed #334155; padding-top: 8px; }
+        details.tool {
+            background: #0b1220; border: 1px solid #243244; border-radius: 8px;
+            margin-top: 6px; padding: 8px 10px; font-size: 12px; color: #cbd5e1;
+        }
+        details.tool summary { cursor: pointer; color: #93c5fd; font-weight: 600; }
+        pre {
+            white-space: pre-wrap; word-break: break-word; background: #020617;
+            border-radius: 6px; padding: 8px; margin: 8px 0 0; color: #e2e8f0;
+            max-height: 240px; overflow: auto;
+        }
+        .thinking {
+            color: var(--muted);
+            font-size: 13px;
+            padding: 0 18px 10px;
+            min-height: 24px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .thinking .dots::after {
+            content: '';
+            display: inline-block;
+            width: 1.2em;
+            text-align: left;
+            animation: dots 1.2s steps(4, end) infinite;
+        }
+        @keyframes dots {
+            0% { content: ''; }
+            25% { content: '.'; }
+            50% { content: '..'; }
+            75% { content: '...'; }
+            100% { content: ''; }
+        }
+        .thinking-bubble {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 14px;
+            border-radius: 14px;
+            border: 1px solid var(--border);
+            background: #1f2937;
+            color: var(--muted);
+            font-size: 14px;
+        }
+        .spinner {
+            width: 14px;
+            height: 14px;
+            border: 2px solid #475569;
+            border-top-color: #60a5fa;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .thinking-inline {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            color: var(--muted);
+            font-size: 14px;
+        }
+        .dot-flash {
+            display: inline-block;
+            min-width: 1.2em;
+            animation: blink 1.2s infinite;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 0.2; }
+            50% { opacity: 1; }
+        }
+
+
+        .composer {
+            border-top: 1px solid var(--border); padding: 12px 18px 16px;
+            background: rgba(15, 23, 42, 0.96);
+        }
+        .input-row { display: flex; gap: 10px; }
+        textarea {
+            flex: 1; resize: none; min-height: 48px; max-height: 120px; border-radius: 10px;
+            border: 1px solid var(--border); background: #0b1220; color: var(--text);
+            padding: 12px; font-size: 14px; outline: none;
+        }
+        textarea:focus { border-color: var(--primary); }
+        .hint { margin-top: 8px; color: var(--muted); font-size: 12px; }
+
+        /* 细灰滚动条：仅对话区/代码块，透明轨道 + 细灰滑块 */
+        .chat, pre, .side-body {
+            scrollbar-width: thin;
+            scrollbar-color: #6b7280 #111827;
+        }
+        .chat::-webkit-scrollbar,
+        pre::-webkit-scrollbar,
+        .side-body::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+            background: transparent;
+        }
+        .chat::-webkit-scrollbar-track,
+        pre::-webkit-scrollbar-track,
+        .side-body::-webkit-scrollbar-track {
+            background: #111827;
+            border-radius: 999px;
+        }
+        .chat::-webkit-scrollbar-thumb,
+        pre::-webkit-scrollbar-thumb,
+        .side-body::-webkit-scrollbar-thumb {
+            background: #6b7280;
+            border-radius: 999px;
+            border: 1px solid #111827;
+        }
+        .chat::-webkit-scrollbar-thumb:hover,
+        pre::-webkit-scrollbar-thumb:hover,
+        .side-body::-webkit-scrollbar-thumb:hover {
+            background: #9ca3af;
+        }
+        .chat::-webkit-scrollbar-corner,
+        pre::-webkit-scrollbar-corner {
+            background: transparent;
+        }
+
+        /* 用户消息：列布局，让操作图标显示在气泡下方 */
+        .msg.user {
+            flex-direction: column;
+            align-items: flex-end;
+        }
+        .user-actions {
+            display: flex;
+            gap: 2px;
+            opacity: 0;
+            transition: opacity .15s ease;
+            margin-top: 4px;
+            padding-right: 2px;
+        }
+        .msg.user:hover .user-actions { opacity: 1; }
+        .user-action-btn {
+            background: transparent;
+            border: none;
+            color: var(--muted);
+            cursor: pointer;
+            padding: 4px 6px;
+            border-radius: 6px;
+            font-size: 12px;
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            line-height: 1;
+            transition: color .15s, background .15s;
+        }
+        .user-action-btn:hover { color: var(--text); background: rgba(255,255,255,0.08); }
+        .user-action-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .user-action-btn.copied { color: var(--ok); }
+        .user-action-btn svg { flex-shrink: 0; }
+
+        /* 编辑模式 */
+        .edit-mode { width: min(780px, 92%); }
+        .edit-textarea {
+            width: 100%;
+            min-height: 60px;
+            max-height: 200px;
+            resize: vertical;
+            border-radius: 12px;
+            border: 1px solid var(--primary);
+            background: #0b1220;
+            color: var(--text);
+            padding: 12px;
+            font-size: 14px;
+            outline: none;
+            line-height: 1.6;
+            font-family: inherit;
+        }
+        .edit-actions {
+            display: flex;
+            gap: 8px;
+            justify-content: flex-end;
+            margin-top: 8px;
+        }
+        .edit-btn {
+            border-radius: 8px;
+            padding: 6px 16px;
+            font-size: 13px;
+            cursor: pointer;
+            border: 1px solid var(--border);
+            background: var(--card);
+            color: var(--text);
+        }
+        .edit-btn:hover { border-color: var(--primary); }
+        .edit-btn.save-btn { background: var(--primary); border-color: var(--primary); color: #fff; }
+        .edit-btn.save-btn:hover { background: var(--primary-2); }
+        .edit-btn.cancel-btn:hover { border-color: var(--bad); color: var(--bad); }
+    </style>
+</head>
+<body>
+<div id="app">
+    <div class="header">
+        <div>
+            <div class="title">AI策略比赛查询助手</div>
+        </div>
+        <div class="actions">
+            <button @click="newChat" :disabled="loading">新建对话</button>
+        </div>
+    </div>
+
+    <div class="status-bar">
+        <span class="pill"><span class="dot" :class="llmDot"></span>LLM：{{ llmLabel }}</span>
+        <span class="pill">数据：{{ dataLabel }}</span>
+    </div>
+
+    <div class="feature-panel">
+        <div class="chips">
+            <button
+                class="chip"
+                v-for="q in quickQuestions"
+                :key="q"
+                @click="useQuick(q)"
+                :disabled="loading"
+            >{{ q }}</button>
+        </div>
+    </div>
+
+    <div class="chat" ref="chatContainer">
+        <div v-for="(m, idx) in messages" :key="idx" class="msg" :class="m.role">
+            <!-- 编辑模式 -->
+            <div v-if="m.role === 'user' && editingIndex === idx" class="edit-mode">
+                <textarea
+                    v-model="editText"
+                    class="edit-textarea"
+                    rows="3"
+                    @keydown.esc.prevent="cancelEdit"
+                ></textarea>
+                <div class="edit-actions">
+                    <button class="edit-btn cancel-btn" @click="cancelEdit">取消</button>
+                    <button class="edit-btn save-btn" @click="saveEdit(idx)" :disabled="!editText.trim()">保存</button>
+                </div>
+            </div>
+            <!-- 正常显示 -->
+            <template v-else>
+                <div class="bubble">
+                    <div v-if="m.role === 'ai' && !m.rawText && loading && idx === messages.length - 1" class="thinking-inline">
+                        <span class="spinner"></span>
+                        <span>{{ thinkingText || '查询中' }}</span><span class="dot-flash">...</span>
+                    </div>
+                    <div v-else v-html="m.html"></div>
+                </div>
+                <!-- 用户消息悬浮操作图标 -->
+                <div v-if="m.role === 'user'" class="user-actions">
+                    <button
+                        class="user-action-btn"
+                        :class="{ copied: copiedIndex === idx }"
+                        @click="copyMessage(idx)"
+                        :title="copiedIndex === idx ? '已复制' : '复制'"
+                    >
+                        <svg v-if="copiedIndex === idx" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                        <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                    </button>
+                    <button
+                        class="user-action-btn"
+                        @click="startEdit(idx)"
+                        :disabled="loading"
+                        title="编辑"
+                    >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                    </button>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <div class="thinking" v-if="loading && !(messages.length && messages[messages.length-1].role==='ai' && !messages[messages.length-1].rawText)">
+        <span class="spinner"></span>
+        <span>{{ thinkingText || '查询中' }}</span><span class="dot-flash">...</span>
+    </div>
+
+    <div class="composer">
+        <div class="input-row">
+            <textarea
+                ref="inputRef"
+                v-model="inputText"
+                :placeholder="placeholder"
+                :disabled="loading || !sessionId"
+                @keydown.enter.exact.prevent="send"
+            ></textarea>
+            <button class="primary" @click="send" :disabled="loading || !inputText.trim() || !sessionId">发送</button>
+        </div>
+        <div class="hint">Enter 发送 · Shift+Enter 换行</div>
+    </div>
+</div>
+
+<script>
+const { createApp, ref, computed, nextTick, onMounted, onUnmounted } = Vue;
+createApp({
+    setup() {
+        const messages = ref([]);
+        const inputText = ref('');
+        const loading = ref(false);
+        const sessionId = ref('');
+        const thinkingText = ref('');
+        const chatContainer = ref(null);
+        const inputRef = ref(null);
+        const llmOk = ref(null);
+        const llmInfo = ref('');
+        const dataInfo = ref('加载中...');
+        const editingIndex = ref(-1);
+        const editText = ref('');
+        const copiedIndex = ref(-1);
+
+        // 以完整提问模板展示，方便用户照着替换期数/名次
+        const quickQuestions = [
+            '第1期第1名的总收益是多少？',
+            '第3期张三的总收益是多少，多空收益分别是多少？',
+            '第10期谁的IM-日内空最高？',
+            '对比第19期第1名和第2名的收益表现',
+            '张三历史总收益表现如何？',
+            '第5期张三的多空次数分别是多少？',
+            '第5期有哪些无效策略？',
+            '第6期中张三的策略无效是什么原因？',
+        ];
+
+        const llmDot = computed(() => llmOk.value === true ? 'ok' : (llmOk.value === false ? 'bad' : ''));
+        const llmLabel = computed(() => {
+            if (llmOk.value === true) return llmInfo.value || '已连通';
+            if (llmOk.value === false) return '不可用';
+            return '未知';
+        });
+        const dataLabel = computed(() => dataInfo.value);
+        const placeholder = computed(() => {
+            if (!sessionId.value) return '正在初始化会话...';
+            if (llmOk.value === false) return 'LLM暂不可用，可检查 /api/health';
+            return '例如：第3期第1名总收益多少？第19期谁最高？';
+        });
+
+        const pretty = (obj) => {
+            if (obj == null) return '（等待结果）';
+            try { return JSON.stringify(obj, null, 2); } catch (e) { return String(obj); }
+        };
+        const summarizeArgs = (args) => {
+            if (!args || typeof args !== 'object') return '';
+            const parts = [];
+            for (const [k, v] of Object.entries(args)) parts.push(k + '=' + v);
+            return parts.length ? '(' + parts.join(', ') + ')' : '';
+        };
+        const scrollToBottom = async () => {
+            await nextTick();
+            if (chatContainer.value) chatContainer.value.scrollTop = chatContainer.value.scrollHeight;
+        };
+
+        const createSession = async () => {
+            const resp = await fetch('/api/session', { method: 'POST' });
+            const data = await resp.json();
+            sessionId.value = data.session_id;
+        };
+
+        const loadHealth = async () => {
+            try {
+                const resp = await fetch('/api/health');
+                const data = await resp.json();
+                llmOk.value = !!(data.llm && data.llm.ok);
+                llmInfo.value = (data.llm && data.llm.model) ? data.llm.model : '';
+                if (data.data && !data.data.error) {
+                    const periods = data.data.periods || [];
+                    const rows = data.data.rows || 0;
+                    const pcount = data.data.period_count || periods.length;
+                    const dataDate = data.data.latest_data_date;
+                    dataInfo.value = rows + '行 / ' + pcount + '期' + (periods.length ? '（' + periods[0] + '-' + periods[periods.length - 1] + '）' : '') + (dataDate ? ' · 更新至 ' + dataDate : '');
+                } else {
+                    dataInfo.value = (data.data && data.data.error) ? data.data.error : '无数据';
+                }
+            } catch (e) {
+                llmOk.value = false;
+                dataInfo.value = '健康检查失败';
+            }
+        };
+
+        const welcomeText = () => (
+            '您好！我是AI策略比赛查询助手，很高兴可以帮助到您。\n\n' +
+            '您可以直接提问**任意一期**的数据，例如：\n' +
+            '- 第3期第1名总收益多少？\n' +
+            '- 第19期谁的IM-日内空最高？\n' +
+            '- 第1名历史总收益表现如何？\n' +
+            '- 哪一期无效策略最多？\n\n' +
+            '请在输入框输入您想查询的问题。'
+        );
+
+        const newChat = async () => {
+            if (sessionId.value) {
+                try { await fetch('/api/session/' + sessionId.value, { method: 'DELETE' }); } catch (e) {}
+            }
+            messages.value = [];
+            await createSession();
+            messages.value.push({
+                role: 'ai',
+                html: marked.parse(welcomeText()),
+                toolCalls: [],
+                rawText: '',
+            });
+            scrollToBottom();
+        };
+
+        const useQuick = (q) => {
+            inputText.value = q;
+            if (inputRef.value) {
+                inputRef.value.focus();
+            }
+        };
+
+        const sendQuery = async (query) => {
+            if (!query || loading.value || !sessionId.value) return;
+            messages.value.push({ role: 'user', html: marked.parse(query), toolCalls: [], rawText: query });
+            loading.value = true;
+            thinkingText.value = '查询中';
+            const aiMsg = { role: 'ai', html: '', rawText: '', toolCalls: [] };
+            messages.value.push(aiMsg);
+            await scrollToBottom();
+            try {
+                const resp = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: sessionId.value, query: query }),
+                });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const reader = resp.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true });
+                    const events = buffer.split("\n\n");
+                    buffer = events.pop();
+                    for (const evt of events) {
+                        const lines = evt.split("\n");
+                        let eventType = '', eventData = '';
+                        for (const line of lines) {
+                            if (line.startsWith('event: ')) eventType = line.slice(7).trim();
+                            else if (line.startsWith('data: ')) eventData = line.slice(6);
+                        }
+                        if (!eventType || !eventData) continue;
+                        try { handleEvent(eventType, JSON.parse(eventData), aiMsg); }
+                        catch (e) { console.error('解析事件失败:', e, eventData); }
+                    }
+                }
+            } catch (e) {
+                aiMsg.rawText = '请求失败：' + e.message;
+                aiMsg.html = marked.parse(aiMsg.rawText);
+            } finally {
+                loading.value = false;
+                thinkingText.value = '';
+                if (!aiMsg.rawText) messages.value.pop();
+                scrollToBottom();
+            }
+        };
+
+        const send = () => {
+            const query = inputText.value.trim();
+            if (!query || loading.value || !sessionId.value) return;
+            inputText.value = '';
+            sendQuery(query);
+        };
+
+        const copyMessage = async (idx) => {
+            const text = messages.value[idx].rawText;
+            if (!text) return;
+            try {
+                await navigator.clipboard.writeText(text);
+            } catch (e) {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); } catch (err) {}
+                document.body.removeChild(ta);
+            }
+            copiedIndex.value = idx;
+            setTimeout(() => { if (copiedIndex.value === idx) copiedIndex.value = -1; }, 2000);
+        };
+
+        const startEdit = (idx) => {
+            if (loading.value) return;
+            editingIndex.value = idx;
+            editText.value = messages.value[idx].rawText;
+            nextTick(() => {
+                const ta = document.querySelector('.edit-textarea');
+                if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+            });
+        };
+
+        const cancelEdit = () => {
+            editingIndex.value = -1;
+            editText.value = '';
+        };
+
+        const saveEdit = (idx) => {
+            const query = editText.value.trim();
+            if (!query || loading.value) return;
+            messages.value = messages.value.slice(0, idx);
+            editingIndex.value = -1;
+            editText.value = '';
+            sendQuery(query);
+        };
+
+        const handleEvent = (type, data, aiMsg) => {
+            if (type === 'queueing') thinkingText.value = '排队中';
+            else if (type === 'thinking') thinkingText.value = '查询中';
+            else if (type === 'tool_call' ||type === 'tool_result') {
+                thinkingText.value = '查询中';
+                scrollToBottom();
+            } else if (type === 'answer') {
+                aiMsg.rawText += data.delta || '';
+                aiMsg.html = marked.parse(aiMsg.rawText);
+                thinkingText.value = '';
+                scrollToBottom();
+            } else if (type === 'error') {
+                aiMsg.rawText = '⚠️ ' + (data.message || '未知错误');
+                aiMsg.html = marked.parse(aiMsg.rawText);
+            } else if (type === 'done') thinkingText.value = '';
+        };
+
+        let _healthTimer = null;
+        onMounted(async () => {
+            await createSession();
+            await loadHealth();
+            messages.value.push({
+                role: 'ai',
+                html: marked.parse(welcomeText()),
+                toolCalls: [],
+                rawText: '',
+            });
+            if (inputRef.value) inputRef.value.focus();
+            // 每 10 分钟轮询一次状态栏，反映后端静默刷新结果
+            _healthTimer = setInterval(loadHealth, 10 * 60 * 1000);
+        });
+        onUnmounted(() => {
+            if (_healthTimer) clearInterval(_healthTimer);
+        });
+
+        return {
+            messages, inputText, loading, sessionId, thinkingText, chatContainer, inputRef,
+            llmDot, llmLabel, dataLabel, placeholder, quickQuestions,
+            editingIndex, editText, copiedIndex,
+            pretty, summarizeArgs, send, newChat, loadHealth, useQuick,
+            copyMessage, startEdit, cancelEdit, saveEdit,
+        };
+    }
+}).mount('#app');
+</script>
+</body>
+</html>

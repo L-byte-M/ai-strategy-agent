@@ -1,0 +1,227 @@
+# AI 策略收益比赛查询助手
+
+> 一句话定位：一个把「收益比赛 CSV 榜单」封装成 16 个受约束工具的 ReAct + Function Calling 对话式查询助手，让不写代码的投研/策略同事用自然语言问出排名、跨期收益、无效策略等结论，而不是自己翻表格。
+
+面向面试官的说明：本仓库是作品的**脱敏演示版**，全部 CSV 为合成数据（见文末），不含任何公司数据、账号或内网地址。
+
+---
+
+## 一、架构
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│  浏览器（frontend/index.html，原生 JS + 本地 vendor 的 Vue 3，零构建零外网）
+│  ├─ POST /api/session      拿 session_id                          │
+│  ├─ POST /api/chat         发问题，读 SSE 事件流                   │
+│  └─ GET  /api/health       展示模型 / 数据 / 会话状态              │
+└───────────────────────────────┬──────────────────────────────────┘
+                                │ text/event-stream
+┌───────────────────────────────▼──────────────────────────────────┐
+│  FastAPI（backend/main.py）                                       │
+│  ├─ /api/chat      → StreamingResponse(agent.run_agent)           │
+│  ├─ /api/session   → 会话创建 / 清理                               │
+│  ├─ /api/refresh   → 只重载本地 CSV（无远程拉取）                  │
+│  └─ /               → 静态页 + /static                            │
+└───────────────────────────────┬──────────────────────────────────┘
+                                │
+┌───────────────────────────────▼──────────────────────────────────┐
+│  Agent 层（backend/agent.py）                                     │
+│  ├─ 会话槽位     current_player / current_period / return_type     │
+│  ├─ 上下文管理   token 估算 → 压缩旧工具结果 → 丢弃最老对话对       │
+│  ├─ 循环上限     最多 10 轮，防死循环                              │
+│  ├─ 并发护栏     Semaphore(LLM_MAX_CONCURRENCY)，超出提示排队       │
+│  └─ 兼容层       从正文里捞"文本版 tool_calls"（弱模型兜底）        │
+└───────────────────────────────┬──────────────────────────────────┘
+                                │ dispatch_tool(name, args)
+┌───────────────────────────────▼──────────────────────────────────┐
+│  工具层（backend/tools.py，16 个工具 + TOOL_REGISTRY）             │
+│  ├─ 单点查询 get_player_return / get_player_by_value              │
+│  ├─ 跨期查询 get_player_history / _best / _worst / _rank_summary   │
+│  ├─ 榜单查询 get_period_ranking / _top / _bottom / _rank_range     │
+│  ├─ 跨期榜单 get_global_ranking / compare_players                 │
+│  ├─ 质量分析 get_invalid_strategies / _player_invalid / _stats     │
+│  └─ 元信息   get_period_list                                      │
+└───────────────────────────────┬──────────────────────────────────┘
+                                │ pandas 读 CSV（启动时一次性载入内存）
+┌───────────────────────────────▼──────────────────────────────────┐
+│  backend/data/*.csv（21 期合成榜单）+ _meta.json（各期截止日期）    │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+一次问答的时序：`user → [thinking] → LLM 决定工具 → [tool_call] → 执行 → [tool_result] → … → [answer] → [done]`，每个环节都是一个 SSE 事件，前端据此渲染"正在分析 / 调用了什么工具 / 流式回答"。
+
+---
+
+## 二、5 分钟跑起来
+
+环境：Python 3.10+（Windows / macOS / Linux 均可），无需数据库、无需构建前端。
+
+```bash
+git clone <this-repo>
+cd ai-strategy-agent
+
+# 方式 A：Windows 一键脚本（自动检查 python、装依赖、起服务）
+start.bat
+
+# 方式 B：手动
+cd backend
+python -m venv .venv && .venv\Scripts\activate      # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env                              # macOS/Linux: cp
+# 编辑 .env，填入 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
+python -m uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+打开 <http://localhost:8000/> 即可提问。健康检查：<http://localhost:8000/api/health>。
+
+LLM 走任意 OpenAI 兼容接口，`.env` 里改三行就能切换：
+
+| 方式 | LLM_BASE_URL | LLM_MODEL |
+|------|--------------|-----------|
+| DeepSeek | `https://api.deepseek.com` | `deepseek-chat` |
+| 本地 Ollama | `http://localhost:11434/v1` | `qwen2.5:7b-instruct` |
+
+不配 LLM 也能跑评测的工具层部分：`cd backend && python eval.py --tools`。
+
+### 关于 API Key（面试官请看）
+
+本仓库**不含任何密钥**，`.env` 已被 `.gitignore` 忽略，只提交 `.env.example` 模板。
+
+- **没有 Key 时**：`eval.py --tools` 全部 40 条用例可跑通，`/api/health` 可看到数据装载情况，前端页面可打开；只有对话功能会返回 401，这是预期行为。
+- **有 Key 时**：`cp backend/.env.example backend/.env` 后填入自己的 `LLM_API_KEY`，无需改任何代码。
+- Key 只存在你本地，不会因为 clone 仓库而泄露；也请不要把 Key 写进 GitHub Secrets 给外部访客使用——那是给 CI 用的。
+
+---
+
+## 三、关键设计取舍
+
+### 1）把"业务口径"下沉到工具层，而不是写进 Prompt
+
+收益比赛最容易出错的地方不是取数，而是**口径**：
+
+- 总收益有效的定义是「IM-日内多、IM-日内空、总收益三者都有效」，任一子策略无效则总收益整体无效；
+- 无效选手不参与排行榜、极值、对比，但**仍然要展示其收益数值**并注明原因；
+- `rank` 一律指"有效榜单排名"，而 CSV 里的原始名次不是这个含义。
+
+这些规则如果交给 LLM 推理，模型会算错、会脑补、会自己相加。因此做法是：**工具层直接返回结论字段**——`is_valid`、`invalid_reason`、`value_display`、有效榜 `rank`、`best_rank`/`worst_rank`/`champion_count` 都由 Python 算好，Prompt 里只规定"展示必须用 `value_display`、禁止自行换算"。模型退化成一个"选工具 + 组织语言"的角色，错误面被压缩到工具选择这一层。
+
+`get_player_by_value`（按收益数值反查选手）同样是为了消灭"让模型在 72 行里肉眼找 8.77%"这类不可靠操作。
+
+### 2）上下文四级管理
+
+多轮工具调用会让消息列表迅速膨胀（每次工具返回都是整段 JSON）。这里用四级策略，从轻到重：
+
+1. **会话槽位**：把 `current_player` / `current_period` / `current_return_type` 抽成结构化槽位，随每轮 system prompt 注入。用户只说"那第二期呢"也能接上，避免把整段历史反复塞进上下文。
+2. **token 估算**：中文按 2 token/字、英文按 4 字符/token 粗估，阈值 6000；超阈值才触发后续动作。
+3. **旧工具结果压缩**：累积超过 4 条 tool 消息，就把最早一组「assistant(tool_calls) + tool 结果」压成一条摘要（工具名 + 参数 + 结果前 100 字）。
+4. **丢弃最老对话对**：压缩到极限仍超阈值时，成对删除最早的 user→assistant，但保留压缩摘要。
+
+### 3）护栏（不让模型自由发挥的地方）
+
+- **范围护栏**：system prompt 明确只回答本比赛数据相关问题，对投资建议/闲聊/编程直接拒绝，且不调用工具。
+- **循环护栏**：单次提问最多 10 轮工具调用，超限直接报错，防死循环。
+- **参数护栏**：`top_n` 在 Agent 层硬截断到 20，避免模型要"完整榜单"时把几百行塞进上下文。
+- **并发护栏**：`asyncio.Semaphore` 限制同时处理的提问数，超出的先收到 `queueing` 事件；避免多人同时用把 LLM 配额打满。
+- **文本工具调用兼容**：本地小模型常把工具调用写进正文，`_parse_text_tool_calls` 会从 ```json``` / `<tool_call>` 中捞出调用并纠正为标准 `tool_calls`；同时 `_is_probably_raw_tool_payload` 防止把这段 JSON 直接展示给用户。
+
+### 4）SSE 而不是 WebSocket
+
+单向流式、无需重连与心跳管理，浏览器原生 `EventSource`/`fetch` 即可消费；事件语义化为 `thinking / tool_call / tool_result / answer / done / error / queueing`，前端可以做"过程可见但不泄漏推理"的展示——用户看到的是"正在查询第 1 期排行榜"，而不是模型的思维链。`answer` 事件按 delta 增量输出，首字延迟明显低于整段返回。
+
+---
+
+## 四、评测方法与结果
+
+评测用例：`backend/eval/qa.jsonl`，**40 条**中文问题，覆盖全部 16 个工具的主要分支（单期收益、跨期历史、单期排行、最高/最低、两人对比、无效策略统计、期数列表、区间/倒数、排名摘要、按数值反查等）。所有期望值均由合成数据**实际计算**得到，不是手写估计。
+
+两种模式都不需要外网：
+
+```bash
+cd backend
+python eval.py --tools    # 纯工具层：逐条 dispatch_tool，校验工具名 + 关键字段数值
+python eval.py --agent    # 端到端：真跑 agent.run_agent，解析 SSE 统计链路指标
+```
+
+`--tools` 实际运行结果（Python 3.11.18，`conda create -n aiagent python=3.11` + `pip install -r requirements.txt`）：
+
+```
+用例数: 40
+工具选择正确率: 40/40 (100.00%)
+数值断言通过率: 87/87 (100.00%)
+整条用例通过率: 40/40 (100.00%)
+失败用例清单: 无
+```
+
+`--agent` 输出结构（需在 `.env` 配置可用的 LLM，会消耗 token）：
+
+```
+用例数: 40
+工具调用成功率: __/__ (__%)
+平均工具轮次: __
+答案数值命中率: __/__ (__%)   （分母已排除 answer_must_contain 为空的用例）
+失败用例清单（__ 条）: ...
+```
+
+结果表：
+
+| 指标 | --tools | --agent |
+|------|---------|---------|
+| 用例数 | 40 | 40 |
+| 工具选择正确率 | **100.00%（40/40）** | — |
+| 数值断言通过率 | **100.00%（87/87）** | — |
+| 整条用例通过率 | **100.00%（40/40）** | — |
+| 工具调用成功率 | — | 待跑（需 LLM Key） |
+| 平均工具轮次 | — | 待跑（需 LLM Key） |
+| 答案数值命中率 | — | 待跑（需 LLM Key） |
+
+启动冒烟测试（同一环境实际请求 `/api/health`）：
+
+```json
+{"version":"2.2","tool_count":16,
+ "data":{"rows":1615,"periods":[1,2,3,...,21],"players":105,"latest_data_date":"2026-07-27"}}
+```
+
+> 说明：`--tools` 与启动链路已在本地实测（上表为真实输出）；`--agent` 需要模型 API Key，仓库不预设也未编造该组数字。
+
+
+---
+
+## 五、项目结构
+
+```
+ai-strategy-agent/
+├─ backend/
+│  ├─ main.py            # FastAPI 入口：/api/chat、/api/session、/api/refresh、/api/health、静态页
+│  ├─ agent.py           # ReAct 循环：会话槽位、上下文压缩、并发控制、SSE 事件
+│  ├─ tools.py           # 16 个工具 + TOOL_REGISTRY + CSV 载入/口径统一
+│  ├─ schema.py          # OpenAI Function Calling 工具描述（供模型看）
+│  ├─ prompt.md          # system prompt：口径、歧义消解、调用纪律
+│  ├─ eval.py            # 离线评测：--tools / --agent
+│  ├─ eval/qa.jsonl      # 40 条评测用例（期望值由数据计算得出）
+│  ├─ log_config.json    # uvicorn 日志配置
+│  ├─ requirements.txt
+│  ├─ .env.example       # 配置模板（.env 不入库）
+│  └─ data/              # 21 期合成榜单 CSV + _meta.json
+├─ frontend/
+│  └─ index.html         # 单文件前端：本地 Vue3 + marked（vendor/），SSE 流式渲染
+├─ start.bat             # Windows 一键启动
+├─ .gitignore
+├─ LICENSE               # MIT
+└─ README.md
+```
+
+---
+
+## 六、数据说明（重要）
+
+`backend/data/` 下的 21 个 CSV 与 `_meta.json` 是**完全合成的数据**：
+
+- 选手姓名由"常见姓氏 + 汉字数字"生成（如 `张三`、`李四`、`马一`），不对应任何真实个人；
+- 收益、交易次数、无效原因（信号数组过短、回测失败、开仓方向错误、品种错误等）为模拟值，仅保留原业务的**数据形态与错误类型分布**，数值无实际意义；
+- 期数（21 期）、每期人数（69–92 人）与字段结构保留真实业务形态，方便演示与评测。
+
+原始项目中的平台域名、登录账号、密码、内网接口与真实榜单**均已移除**，本仓库不包含任何可用于访问原系统的信息。
+
+## License
+
+MIT，详见 [LICENSE](LICENSE)。
