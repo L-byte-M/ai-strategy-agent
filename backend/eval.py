@@ -123,6 +123,11 @@ def _pct(part: int, total: int) -> str:
     return f"{part / total * 100:.2f}%"
 
 
+def _ratio(part: int, total: int) -> float:
+    """返回 0~1 的比率，total 为 0 时返回 0，用于多轮汇总。"""
+    return part / total if total > 0 else 0.0
+
+
 def run_tool_mode(cases: list[dict]) -> int:
     """--tools 模式：直接调用工具层，不经过大模型。返回进程退出码。"""
     import tools
@@ -190,8 +195,8 @@ def parse_sse(raw: str) -> tuple[str, dict]:
         return event, {}
 
 
-async def run_agent_mode(cases: list[dict]) -> int:
-    """--agent 模式：真跑 agent.run_agent()，统计端到端表现。返回进程退出码。"""
+async def _run_agent_once(cases: list[dict]) -> dict:
+    """跑一轮 --agent 评测，返回统计字典（不打印）。"""
     import agent
 
     total_tool_calls = 0
@@ -238,21 +243,67 @@ async def run_agent_mode(cases: list[dict]) -> int:
             failures.append(f"[#{case_id}] {query} → " + "；".join(detail))
 
     total = len(cases)
+    return {
+        "total": total,
+        "tool_calls": total_tool_calls,
+        "ok_tool_calls": ok_tool_calls,
+        "answer_checked": answer_checked,
+        "answer_hit": answer_hit,
+        "failures": failures,
+    }
+
+
+def _print_agent_stats(st: dict) -> None:
+    """打印单轮统计。"""
+    total = st["total"]
     print("=" * 66)
     print("eval --agent（端到端：真实调用 LLM + 工具）")
     print("=" * 66)
     print(f"用例数: {total}")
-    print(f"工具调用成功率: {ok_tool_calls}/{total_tool_calls} ({_pct(ok_tool_calls, total_tool_calls)})")
-    print(f"平均工具轮次: {(total_tool_calls / total):.2f}" if total else "平均工具轮次: -")
-    print(f"答案数值命中率: {answer_hit}/{answer_checked} ({_pct(answer_hit, answer_checked)})"
+    print(f"工具调用成功率: {st['ok_tool_calls']}/{st['tool_calls']} "
+          f"({_pct(st['ok_tool_calls'], st['tool_calls'])})")
+    print(f"平均工具轮次: {(st['tool_calls'] / total):.2f}" if total else "平均工具轮次: -")
+    print(f"答案数值命中率: {st['answer_hit']}/{st['answer_checked']} "
+          f"({_pct(st['answer_hit'], st['answer_checked'])})"
           f"  （分母已排除 answer_must_contain 为空的用例）")
+    failures = st["failures"]
     if failures:
         print(f"\n失败用例清单（{len(failures)} 条）:")
         for msg in failures:
             print(f"  - {msg}")
     else:
         print("\n失败用例清单: 无")
-    return 0 if not failures else 1
+
+
+async def run_agent_mode(cases: list[dict], repeat: int = 1) -> int:
+    """--agent 模式：跑 repeat 轮并汇总（模型输出有随机性，单轮数字不稳定）。"""
+    rounds: list[dict] = []
+    for i in range(repeat):
+        if repeat > 1:
+            print(f"\n---- 第 {i + 1}/{repeat} 轮 ----")
+        st = await _run_agent_once(cases)
+        rounds.append(st)
+        _print_agent_stats(st)
+
+    if repeat > 1:
+        n = len(rounds)
+        hit_rate = sum(_ratio(r["answer_hit"], r["answer_checked"]) for r in rounds) / n
+        tool_rate = sum(_ratio(r["ok_tool_calls"], r["tool_calls"]) for r in rounds) / n
+        avg_rounds = sum(r["tool_calls"] / r["total"] if r["total"] else 0 for r in rounds) / n
+        # 同一条用例只要有一轮通过就算通过（pass@N）
+        failed_sets = [{f.split("]")[0] for f in r["failures"]} for r in rounds]
+        never_passed = set.intersection(*failed_sets) if failed_sets else set()
+        print("\n" + "=" * 66)
+        print(f"汇总（{repeat} 轮）")
+        print("=" * 66)
+        print(f"工具调用成功率: {tool_rate * 100:.2f}%（均值）")
+        print(f"平均工具轮次: {avg_rounds:.2f}（均值）")
+        print(f"答案数值命中率: {hit_rate * 100:.2f}%（均值）")
+        print(f"{repeat} 轮全部未通过的用例: {len(never_passed)} 条"
+              + (f"（{', '.join(sorted(never_passed))}）" if never_passed else ""))
+        return 0 if (hit_rate >= 1.0 and tool_rate >= 1.0) else 1
+
+    return 0 if not rounds[0]["failures"] else 1
 
 
 def main() -> int:
@@ -267,6 +318,7 @@ def main() -> int:
     mode.add_argument("--tools", action="store_true", help="只测工具层，不调用大模型")
     mode.add_argument("--agent", action="store_true", help="端到端跑 agent，需要 .env 中的 LLM 配置")
     parser.add_argument("--qa", default=DEFAULT_QA_PATH, help="用例文件路径，默认 backend/eval/qa.jsonl")
+    parser.add_argument("--repeat", type=int, default=1, help="--agent 模式下重复轮数，多轮取均值（模型输出有随机性）")
     args = parser.parse_args()
 
     cases = load_cases(args.qa)
@@ -276,7 +328,7 @@ def main() -> int:
 
     if args.tools:
         return run_tool_mode(cases)
-    return asyncio.run(run_agent_mode(cases))
+    return asyncio.run(run_agent_mode(cases, max(1, args.repeat)))
 
 
 if __name__ == "__main__":
