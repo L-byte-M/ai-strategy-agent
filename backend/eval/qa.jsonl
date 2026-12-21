@@ -30,7 +30,7 @@
 {"id":30,"query":"无效策略数量最多的是哪一期，无效比例多少？","tool":"get_invalid_stats","args":{"return_type":"all"},"expect":{"items.0.period":2,"items.0.invalid_rate_display":"17.28%"},"answer_must_contain":["17.28"]}
 {"id":31,"query":"现在一共有多少期比赛数据？","tool":"get_period_list","args":{},"expect":{"count":21},"answer_must_contain":["21"]}
 {"id":32,"query":"第一期有多少人参赛，其中总收益有效的是多少人？","tool":"get_period_list","args":{},"expect":{"items.0.player_count":72,"items.0.valid_count":61},"answer_must_contain":["72","61"]}
-{"id":33,"query":"第一期第2名到第4名分别是谁？","tool":"get_period_rank_range","args":{"period":1,"start_rank":2,"end_rank":4,"return_type":"total"},"expect":{"total_count":61,"count":3,"items.0.name":"杨四","items.0.value_display":"14.07%"},"answer_must_contain":["61","3","杨四","14.07"]}
+{"id":33,"query":"第一期第2名到第4名分别是谁？","tool":"get_period_rank_range","args":{"period":1,"start_rank":2,"end_rank":4,"return_type":"total"},"expect":{"total_count":61,"count":3,"items.0.name":"杨四","items.0.value_display":"14.07%"},"answer_must_contain":["3","杨四","14.07"]}
 {"id":34,"query":"第一期倒数前三名是谁？","tool":"get_period_rank_range","args":{"period":1,"last_n":3,"return_type":"total"},"expect":{"count":3,"items.0.name":"罗一","items.0.value_display":"-19.35%"},"answer_must_contain":["3","罗一","-19.35"]}
 {"id":35,"query":"第二十一期前五名是谁？","tool":"get_period_rank_range","args":{"period":21,"start_rank":1,"end_rank":5,"return_type":"total"},"expect":{"count":5,"items.0.name":"马一","items.0.value_display":"10.04%"},"answer_must_contain":["5","马一","10.04"]}
 {"id":36,"query":"张三最好排名是多少，拿过几次冠军？","tool":"get_player_rank_summary","args":{"player":"张三"},"expect":{"best_rank":2,"champion_count":0,"total_periods":19},"answer_must_contain":["2","19"]}

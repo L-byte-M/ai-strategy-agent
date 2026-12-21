@@ -69,6 +69,9 @@ LLM_MAX_CONCURRENCY = int(os.getenv("LLM_MAX_CONCURRENCY", "3"))
 _LLM_SEMAPHORE = asyncio.Semaphore(LLM_MAX_CONCURRENCY)
 print(f"[LLM] max_concurrency={LLM_MAX_CONCURRENCY}")
 
+# 数据查询场景以事实为主，默认温度 0，保证同一问题回答稳定、评测可重复
+LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0"))
+
 _PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt.md")
 with open(_PROMPT_PATH, "r", encoding="utf-8-sig") as f:
     SYSTEM_PROMPT = f.read().rstrip()
@@ -335,6 +338,7 @@ async def _call_llm(messages: list, stream: bool = False):
         messages=messages,
         tools=TOOLS_SCHEMA,
         stream=stream,
+        temperature=LLM_TEMPERATURE,
     )
 
 

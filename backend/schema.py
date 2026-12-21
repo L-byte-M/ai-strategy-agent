@@ -236,6 +236,7 @@ TOOLS_SCHEMA = [
                     "period": {"type": "integer", "description": "期数（整数）。第十九期传19，第三期传3"},
                     "value": {"type": "number", "description": "目标收益小数。0%传0.0，14.85%传0.1485，-6.96%传-0.0696"},
                     "return_type": {"type": "string", "enum": RETURN_TYPE_ENUM, "description": "收益类型，默认total"},
+                    "tolerance": {"type": "number", "description": "匹配容差，单位与 value 相同（小数）。'±0.5个百分点'传0.005，'±1%'传0.01，'附近/左右'建议传0.005；精确匹配传0或不传"},
                 },
                 "required": ["period", "value"],
             },
