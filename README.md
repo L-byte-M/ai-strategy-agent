@@ -1,15 +1,20 @@
 # AI 策略收益比赛查询助手
 
-> 一句话定位：一个把「收益比赛 CSV 榜单」封装成 16 个受约束工具的 ReAct + Function Calling 对话式查询助手，让不写代码的投研/策略同事用自然语言问出排名、跨期收益、无效策略等结论，而不是自己翻表格。
+把「收益比赛 CSV 榜单」封装成 16 个受约束工具的 ReAct + Function Calling 对话式查询助手。投研与策略人员不写代码，用自然语言就能问出排名、跨期收益、无效策略等结论。
 
-面向面试官的说明：本仓库是作品的**脱敏演示版**，全部 CSV 为合成数据（见文末），不含任何公司数据、账号或内网地址。
-
-- 仓库地址：https://github.com/L-byte-M/ai-strategy-agent
-- 作者：黎子铭
+本仓库为脱敏演示版：全部 CSV 为合成数据（见文末「数据说明」），不含任何公司数据、账号或内网地址。
 
 ---
 
-## 一、架构
+## 一、功能特性
+
+- 自然语言查询：单期排名、跨期收益、两人对比、无效策略统计
+- 多轮追问："他上一期多少名""这个选手呢"这类省略主语的问法由会话槽位补全
+- 口径保证：无效成绩不参与排名与极值，但仍返回原始数值和无效原因
+- 过程可见：SSE 分阶段推送工具调用与结果摘要，前端实时展示查询链路
+- 零构建前端：原生 JS + 本地 Vue 3，无外网依赖
+
+## 二、架构
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -55,7 +60,7 @@
 
 ---
 
-## 二、5 分钟跑起来
+## 三、快速开始
 
 环境：Python 3.10+（Windows / macOS / Linux 均可），无需数据库、无需构建前端。
 
@@ -63,17 +68,15 @@
 git clone <this-repo>
 cd ai-strategy-agent
 
-# 方式 A：Windows 一键脚本（自动检查 python、装依赖、起服务）
-start.bat
-
-# 方式 B：手动
 cd backend
 python -m venv .venv && .venv\Scripts\activate      # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 copy .env.example .env                              # macOS/Linux: cp
 # 编辑 .env，填入 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
-python -m uvicorn main:app --host 0.0.0.0 --port 8000
+python main.py                                      # 默认 8000，可用 PORT=8010 修改
 ```
+
+若 `python` 不是 3.10+（例如 Windows 上只装了 Microsoft Store 的占位符），用解释器完整路径执行最后一条命令即可，例如 `E:\ProgramData\anaconda3\python.exe main.py`。
 
 打开 <http://localhost:8000/> 即可提问。健康检查：<http://localhost:8000/api/health>。
 
@@ -86,17 +89,17 @@ LLM 走任意 OpenAI 兼容接口，`.env` 里改三行就能切换：
 
 不配 LLM 也能跑评测的工具层部分：`cd backend && python eval.py --tools`。
 
-### 关于 API Key（面试官请看）
+### API Key 配置
 
 本仓库**不含任何密钥**，`.env` 已被 `.gitignore` 忽略，只提交 `.env.example` 模板。
 
-- **没有 Key 时**：`eval.py --tools` 全部 40 条用例可跑通，`/api/health` 可看到数据装载情况，前端页面可打开；只有对话功能会返回 401，这是预期行为。
+- **没有 Key 时**：`eval.py --tools` 全部 100 条用例可跑通，`/api/health` 可看到数据装载情况，前端页面可打开；只有对话功能会返回 401，这是预期行为。
 - **有 Key 时**：`cp backend/.env.example backend/.env` 后填入自己的 `LLM_API_KEY`，无需改任何代码。
-- Key 只存在你本地，不会因为 clone 仓库而泄露；也请不要把 Key 写进 GitHub Secrets 给外部访客使用——那是给 CI 用的。
+- Key 仅保存在本地 `.env`，不会随仓库分发；私有 Key 不建议写入 GitHub Secrets 供外部访客使用，那是给 CI 用的。
 
 ---
 
-## 三、关键设计取舍
+## 四、设计取舍
 
 ### 1）把"业务口径"下沉到工具层，而不是写进 Prompt
 
@@ -108,7 +111,7 @@ LLM 走任意 OpenAI 兼容接口，`.env` 里改三行就能切换：
 
 这些规则如果交给 LLM 推理，模型会算错、会脑补、会自己相加。因此做法是：**工具层直接返回结论字段**——`is_valid`、`invalid_reason`、`value_display`、有效榜 `rank`、`best_rank`/`worst_rank`/`champion_count` 都由 Python 算好，Prompt 里只规定"展示必须用 `value_display`、禁止自行换算"。模型退化成一个"选工具 + 组织语言"的角色，错误面被压缩到工具选择这一层。
 
-`get_player_by_value`（按收益数值反查选手）同样是为了消灭"让模型在 72 行里肉眼找 8.77%"这类不可靠操作。
+`get_player_by_value`（按收益数值反查选手）同样用于避免"由模型在 72 行数据中目视查找 8.77%"这类不可靠操作。
 
 ### 2）上下文四级管理
 
@@ -129,11 +132,11 @@ LLM 走任意 OpenAI 兼容接口，`.env` 里改三行就能切换：
 
 ### 4）SSE 而不是 WebSocket
 
-单向流式、无需重连与心跳管理，浏览器原生 `EventSource`/`fetch` 即可消费；事件语义化为 `thinking / tool_call / tool_result / answer / done / error / queueing`，前端可以做"过程可见但不泄漏推理"的展示——用户看到的是"正在查询第 1 期排行榜"，而不是模型的思维链。`answer` 事件按 delta 增量输出，首字延迟明显低于整段返回。
+单向流式、无需重连与心跳管理，浏览器原生 `EventSource`/`fetch` 即可消费；事件语义化为 `thinking / tool_call / tool_result / answer / done / error / queueing`，前端可以做"过程可见但不泄漏推理"的展示——用户看到的是"正在查询第 1 期排行榜"，而不是模型的思维链。`answer` 事件按 delta 增量输出，首字延迟显著低于整段返回。
 
 ---
 
-## 四、评测方法与结果
+## 五、评测
 
 评测用例：`backend/eval/qa.jsonl`，**100 条用例 / 115 轮**：
 
@@ -171,17 +174,17 @@ python eval.py --agent --repeat 3 # 跑 3 轮取均值（模型输出有随机�
 失败用例清单: 无
 ```
 
-> 这个 100% 不是一次跑出来的。评测一共暴露了 5 个真实缺陷，逐个修完才收敛：
+> 100% 是 5 轮迭代后的结果，期间评测暴露并修复了 5 个真实缺陷：
 
 | 轮次 | 现象 | 根因 | 修复 |
 |------|------|------|------|
 | 1 | 列举 42 条却没说总数 | 提示词缺少"先给总数"约束 | `prompt.md` 增加列举类 / `count` 类规则 |
 | 2 | 三轮失败用例各不相同 | 调用未设 `temperature`，走默认值 1.0 | 新增 `LLM_TEMPERATURE`，默认 0 |
 | 3 | 按数值查找反复返回"共 0 条" | **`tolerance` 参数在工具里实现了，但 Schema 未暴露给模型** | `schema.py` 补参数描述（"±0.5 个百分点" → 0.005） |
-| 4 | 12/115 轮判负，但回答其实正确 | 断言用 `str(x)` 把"备选表达列表"转成了字符串 | 断言层支持同义备选 + 空白/全角归一化 |
+| 4 | 12/115 轮判定失败，但回答实际正确 | 断言用 `str(x)` 把"备选表达列表"转成了字符串 | 断言层支持同义备选 + 空白/全角归一化 |
 | 5 | "黄三在榜上吗"判负 | **用例歧义**：模型理解为整张榜单（黄三确实在榜，第 56 名），断言却限定前三 | 改为"进前三了吗" |
 
-其中第 3 条最典型：**工具描述就是提示词**——模型不是"不听话"，而是它根本不知道有这个参数。第 4、5 条说明评测本身也要被评测：**先把断言修对，再谈模型好坏**。
+第 3 条的根因在工具描述本身：参数在工具里实现了，但没有写进 Schema，模型无从知道它存在。第 4、5 条属于断言层问题，先修正断言再评估模型。
 
 结果表：
 
@@ -215,12 +218,12 @@ python eval.py --agent --repeat 3 # 跑 3 轮取均值（模型输出有随机�
  "data":{"rows":1615,"periods":[1,2,3,...,21],"players":105,"latest_data_date":"2026-07-27"}}
 ```
 
-> 说明：上表全部为本地实测输出，不含估算值。`--tools` 不依赖模型；`--agent` 需自备可用 LLM（任意 OpenAI 兼容接口），仓库不预设任何 Key。评测过程中发现「列举类问题未给出总数」导致 `#24` 失败，据此在提示词中补充了「必须先说明总数」的规则——这是评测驱动迭代的一个真实例子。
+> 上表均为本地实测输出。`--tools` 不依赖模型；`--agent` 需自备 OpenAI 兼容接口，仓库不预设任何 Key。
 
 
 ---
 
-## 五、项目结构
+## 六、项目结构
 
 ```
 ai-strategy-agent/
@@ -231,14 +234,13 @@ ai-strategy-agent/
 │  ├─ schema.py          # OpenAI Function Calling 工具描述（供模型看）
 │  ├─ prompt.md          # system prompt：口径、歧义消解、调用纪律
 │  ├─ eval.py            # 离线评测：--tools / --agent
-│  ├─ eval/qa.jsonl      # 40 条评测用例（期望值由数据计算得出）
+│  ├─ eval/qa.jsonl      # 100 条评测用例（期望值由数据计算得出）
 │  ├─ log_config.json    # uvicorn 日志配置
 │  ├─ requirements.txt
 │  ├─ .env.example       # 配置模板（.env 不入库）
 │  └─ data/              # 21 期合成榜单 CSV + _meta.json
 ├─ frontend/
 │  └─ index.html         # 单文件前端：本地 Vue3 + marked（vendor/），SSE 流式渲染
-├─ start.bat             # Windows 一键启动
 ├─ .gitignore
 ├─ LICENSE               # MIT
 └─ README.md
@@ -246,7 +248,7 @@ ai-strategy-agent/
 
 ---
 
-## 六、数据说明（重要）
+## 七、数据说明
 
 `backend/data/` 下的 21 个 CSV 与 `_meta.json` 是**完全合成的数据**：
 
